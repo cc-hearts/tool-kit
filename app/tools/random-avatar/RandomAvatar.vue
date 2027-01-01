@@ -2,120 +2,38 @@
 import { App } from 'antdv-next'
 import { Download, RefreshCw } from 'lucide-vue-next'
 import {
-  bgColors,
-  blushParts,
-  browParts,
-  beardParts,
-  clothesParts,
-  eyeParts,
-  glassesParts,
-  hairBackParts,
-  hairColors,
-  hairParts,
-  headSvg,
-  mouthParts,
-  noseParts,
-  skinColors,
-  type AvatarColors,
+  buildAvatarSvg,
+  faceGroups,
+  hairGroups,
+  randomAvatar,
+  randomFloat,
   type AvatarPart,
+  type PartGroup,
 } from './parts'
 
 const { message } = App.useApp()
 
-/** 可选部件的选择状态（键与部件库一一对应） */
-type PartKey = 'hair' | 'hairBack' | 'brows' | 'eyes' | 'nose' | 'mouth' | 'beard' | 'glasses' | 'blush' | 'clothes'
-type ColorKey = 'bg' | 'skin' | 'hairColor'
+const sel = reactive(randomAvatar())
 
-const sel = reactive<Record<PartKey, number>>({
-  hair: 1,
-  hairBack: 0,
-  brows: 0,
-  eyes: 0,
-  nose: 0,
-  mouth: 0,
-  beard: 0,
-  glasses: 0,
-  blush: 0,
-  clothes: 0,
-})
-
-const colorSel = reactive<Record<ColorKey, number>>({
-  bg: 0,
-  skin: 0,
-  hairColor: 0,
-})
-
-const faceRows: Array<{ key: PartKey, label: string, parts: AvatarPart[] }> = [
-  { key: 'brows', label: '眉毛', parts: browParts },
-  { key: 'eyes', label: '眼睛', parts: eyeParts },
-  { key: 'nose', label: '鼻子', parts: noseParts },
-  { key: 'mouth', label: '嘴巴', parts: mouthParts },
-  { key: 'beard', label: '胡须', parts: beardParts },
-  { key: 'glasses', label: '眼镜', parts: glassesParts },
-  { key: 'blush', label: '腮红', parts: blushParts },
+const groups = [
+  { title: '五官', rows: faceGroups },
+  { title: '发型', rows: hairGroups },
 ]
 
-const styleRows: Array<{ key: PartKey, label: string, parts: AvatarPart[] }> = [
-  { key: 'hair', label: '发型', parts: hairParts },
-  { key: 'hairBack', label: '脑后', parts: hairBackParts },
-  { key: 'clothes', label: '衣服', parts: clothesParts },
-]
+const avatarSvg = computed(() => buildAvatarSvg(sel))
 
-const partRows = [...faceRows, ...styleRows]
-
-const colorRows: Array<{ key: ColorKey, label: string, colors: string[] }> = [
-  { key: 'bg', label: '背景', colors: bgColors },
-  { key: 'skin', label: '肤色', colors: skinColors },
-  { key: 'hairColor', label: '发色', colors: hairColors },
-]
-
-function selectOptions(parts: AvatarPart[]) {
-  return parts.map((part, index) => ({ label: part.name, value: index }))
-}
-
-/** 用 Web Crypto 取随机下标（生成娱乐用途，忽略模偏差） */
-function randomIndex(length: number) {
-  return window.crypto.getRandomValues(new Uint32Array(1))[0]! % length
-}
-
-function shufflePart(key: PartKey, parts: AvatarPart[]) {
-  sel[key] = randomIndex(parts.length)
+function shufflePart(key: PartGroup['key'], parts: AvatarPart[]) {
+  sel[key] = Math.floor(randomFloat() * parts.length)
+  // 丸子头 / 双丸子 / 波波头自带完整轮廓，不叠加脑后长发
+  if (key === 'hair' && (sel.hair === 4 || sel.hair === 6 || sel.hair === 7))
+    sel.hairBack = 0
 }
 
 function randomizeAll() {
-  for (const row of partRows)
-    shufflePart(row.key, row.parts)
-  for (const row of colorRows)
-    colorSel[row.key] = randomIndex(row.colors.length)
+  Object.assign(sel, randomAvatar(randomFloat))
 }
 
-/* ---------- SVG 组装 ---------- */
-
-/** 图层顺序：背景 → 脑后发型 → 衣服 → 头 → 腮红 → 胡须 → 发型 → 五官 → 眼镜 */
-const avatarSvg = computed(() => {
-  const colors: AvatarColors = {
-    bg: bgColors[colorSel.bg]!,
-    skin: skinColors[colorSel.skin]!,
-    hair: hairColors[colorSel.hairColor]!,
-  }
-  const layer = (parts: AvatarPart[], index: number) => parts[index]?.svg(colors) ?? ''
-  const body = [
-    `<rect width="240" height="240" fill="${colors.bg}"/>`,
-    layer(hairBackParts, sel.hairBack),
-    layer(clothesParts, sel.clothes),
-    headSvg(colors),
-    layer(blushParts, sel.blush),
-    layer(beardParts, sel.beard),
-    layer(hairParts, sel.hair),
-    layer(browParts, sel.brows),
-    layer(eyeParts, sel.eyes),
-    layer(noseParts, sel.nose),
-    layer(mouthParts, sel.mouth),
-    layer(glassesParts, sel.glasses),
-  ].join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">${body}</svg>`
-})
-
+/** 首次渲染与 SSR 使用同一套默认组合，挂载后再随机，避免水合不一致 */
 onMounted(randomizeAll)
 
 /* ---------- 下载 ---------- */
@@ -123,11 +41,15 @@ onMounted(randomizeAll)
 const pngSize = ref(512)
 
 function triggerDownload(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
-  anchor.href = URL.createObjectURL(blob)
+  anchor.href = url
   anchor.download = name
+  document.body.appendChild(anchor)
   anchor.click()
-  URL.revokeObjectURL(anchor.href)
+  anchor.remove()
+  // 立即 revoke 会让 Safari/Firefox 偶发取消下载
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function downloadSvg() {
@@ -145,12 +67,9 @@ function loadSvgImage(url: string) {
 }
 
 async function downloadPng() {
+  const url = URL.createObjectURL(new Blob([avatarSvg.value], { type: 'image/svg+xml;charset=utf-8' }))
   try {
-    const blob = new Blob([avatarSvg.value], { type: 'image/svg+xml;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
     const img = await loadSvgImage(url)
-    URL.revokeObjectURL(url)
-
     const canvas = document.createElement('canvas')
     canvas.width = pngSize.value
     canvas.height = pngSize.value
@@ -172,6 +91,9 @@ async function downloadPng() {
   catch {
     message.error('导出 PNG 失败，请重试')
   }
+  finally {
+    URL.revokeObjectURL(url)
+  }
 }
 </script>
 
@@ -180,7 +102,7 @@ async function downloadPng() {
     <!-- 左：预览与操作 -->
     <div class="flex flex-col items-center gap-4 md:sticky md:top-6">
       <div
-        class="h-240px w-240px overflow-hidden rounded-2xl border border-border [&>svg]:h-full [&>svg]:w-full"
+        class="avatar-checker h-240px w-240px overflow-hidden rounded-2xl border border-border [&>svg]:h-full [&>svg]:w-full"
         v-html="avatarSvg"
       />
 
@@ -208,79 +130,57 @@ async function downloadPng() {
       </a-space>
 
       <p class="mb-0 text-center text-xs text-muted-foreground">
-        纯本地 SVG 拼装，商用前请自行确认风格合规
+        透明底 SVG 拼装，商用前请自行确认风格合规
       </p>
     </div>
 
-    <!-- 右：部件选择 -->
-    <div class="flex flex-col gap-5">
-      <div>
+    <!-- 右：部件缩略图选择器（每项只画该部件局部） -->
+    <div class="flex flex-col gap-6">
+      <div v-for="group in groups" :key="group.title">
         <h3 class="mb-3 mt-0 text-sm font-semibold">
-          五官
+          {{ group.title }}
         </h3>
-        <div class="flex flex-col gap-2">
-          <div v-for="row in faceRows" :key="row.key" class="flex items-center gap-2">
-            <span class="w-10 shrink-0 text-sm text-muted-foreground">{{ row.label }}</span>
-            <a-select
-              v-model:value="sel[row.key]"
-              class="min-w-0 flex-1"
-              size="small"
-              :options="selectOptions(row.parts)"
-            />
-            <a-button size="small" :title="`随机${row.label}`" @click="shufflePart(row.key, row.parts)">
-              <template #icon>
-                <RefreshCw :size="12" />
-              </template>
-            </a-button>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <h3 class="mb-3 mt-0 text-sm font-semibold">
-          造型
-        </h3>
-        <div class="flex flex-col gap-2">
-          <div v-for="row in styleRows" :key="row.key" class="flex items-center gap-2">
-            <span class="w-10 shrink-0 text-sm text-muted-foreground">{{ row.label }}</span>
-            <a-select
-              v-model:value="sel[row.key]"
-              class="min-w-0 flex-1"
-              size="small"
-              :options="selectOptions(row.parts)"
-            />
-            <a-button size="small" :title="`随机${row.label}`" @click="shufflePart(row.key, row.parts)">
-              <template #icon>
-                <RefreshCw :size="12" />
-              </template>
-            </a-button>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <h3 class="mb-3 mt-0 text-sm font-semibold">
-          配色
-        </h3>
-        <div class="flex flex-col gap-2">
-          <div v-for="row in colorRows" :key="row.key" class="flex items-center gap-2">
-            <span class="w-10 shrink-0 text-sm text-muted-foreground">{{ row.label }}</span>
-            <div class="flex flex-1 flex-wrap gap-1.5">
+        <div class="flex flex-col gap-3">
+          <div v-for="row in group.rows" :key="row.key" class="flex items-center gap-3">
+            <span class="w-8 shrink-0 text-sm text-muted-foreground">{{ row.label }}</span>
+            <div class="flex flex-wrap items-center gap-2">
               <button
-                v-for="(color, index) in row.colors"
-                :key="color"
+                v-for="(part, index) in row.parts"
+                :key="part.name"
                 type="button"
-                class="size-7 rounded-md border border-border transition-transform hover:scale-110"
-                :class="colorSel[row.key] === index ? 'ring-2 ring-ring ring-offset-2 ring-offset-card' : ''"
-                :style="{ backgroundColor: color }"
-                :aria-label="`${row.label} ${color}`"
-                :aria-pressed="colorSel[row.key] === index"
-                @click="colorSel[row.key] = index"
-              />
+                class="flex size-13 items-center justify-center overflow-hidden rounded-lg border bg-background transition hover:border-cinnabar-border"
+                :class="sel[row.key] === index ? 'border-cinnabar ring-2 ring-cinnabar/40' : 'border-border'"
+                :title="part.name"
+                :aria-label="`${row.label}：${part.name}`"
+                :aria-pressed="sel[row.key] === index"
+                @click="sel[row.key] = index"
+              >
+                <svg v-if="part.svg()" :viewBox="row.viewBox" class="h-full w-full" v-html="part.svg()" />
+                <span v-else class="text-xs text-muted-foreground/40">—</span>
+              </button>
             </div>
+            <a-button size="small" :title="`随机${row.label}`" @click="shufflePart(row.key, row.parts)">
+              <template #icon>
+                <RefreshCw :size="12" />
+              </template>
+            </a-button>
           </div>
         </div>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 棋盘格表示透明底 */
+.avatar-checker {
+  background-color: rgb(var(--card));
+  background-image:
+    linear-gradient(45deg, rgb(var(--muted)) 25%, transparent 25%),
+    linear-gradient(-45deg, rgb(var(--muted)) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgb(var(--muted)) 75%),
+    linear-gradient(-45deg, transparent 75%, rgb(var(--muted)) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+</style>
